@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Document Q&amp;A</title>
+<style>
+:root{--ink:#1b2a41;--muted:#5d6b7c;--paper:#f3f5f7;--panel:#fff;--line:#d5dbe1;--accent:#0b7285;--accent-ink:#fff;--err:#b3261e;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--ink:#e6ebf1;--muted:#93a1b3;--paper:#121820;--panel:#1a222d;--line:#2b3644;--accent:#3bb4c9;--accent-ink:#0c1218;--err:#ff8a80;color-scheme:dark}}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{font:15px/1.5 "Segoe UI",system-ui,-apple-system,sans-serif;background:var(--paper);color:var(--ink);display:grid;grid-template-columns:320px 1fr}
+aside{border-right:1px solid var(--line);background:var(--panel);padding:20px;display:flex;flex-direction:column;gap:16px;overflow:auto}
+h1{font-size:18px;margin:0}
+h2{font-size:14px;margin:0;color:var(--muted);font-weight:600}
+#drop{border:2px dashed var(--line);border-radius:8px;padding:22px 12px;text-align:center;color:var(--muted);cursor:pointer}
+#drop:hover,#drop.over,#drop:focus-visible{border-color:var(--accent);color:var(--ink);outline:none}
+#docs{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+#docs li{display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid var(--line);border-radius:6px}
+#docs .n{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#docs small{color:var(--muted)}
+button{font:inherit;cursor:pointer}
+.x{border:0;background:none;color:var(--muted);font-size:18px;line-height:1;padding:2px 6px;border-radius:4px}
+.x:hover,.x:focus-visible{color:var(--err)}
+main{display:flex;flex-direction:column;min-width:0;height:100vh}
+#bar{padding:12px 24px;border-bottom:1px solid var(--line);display:flex;gap:10px;align-items:center;background:var(--panel)}
+select,textarea{font:inherit;color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:6px;padding:8px 10px}
+#log{flex:1;overflow:auto;padding:24px;display:flex;flex-direction:column;gap:16px}
+.msg{max-width:760px;white-space:pre-wrap;overflow-wrap:anywhere}
+.q{align-self:flex-end;background:var(--accent);color:var(--accent-ink);padding:10px 14px;border-radius:12px 12px 2px 12px}
+.a{background:var(--panel);border:1px solid var(--line);padding:12px 16px;border-radius:12px 12px 12px 2px}
+.a.err{border-color:var(--err);color:var(--err)}
+.empty{color:var(--muted);margin:auto;text-align:center;max-width:380px}
+details{margin-top:10px;font-size:13px;color:var(--muted)}
+details p{margin:6px 0 0;padding-left:10px;border-left:2px solid var(--line)}
+form{display:flex;gap:10px;padding:16px 24px;border-top:1px solid var(--line);background:var(--panel)}
+textarea{flex:1;resize:none;height:44px}
+.go{border:0;background:var(--accent);color:var(--accent-ink);padding:0 20px;border-radius:6px;font-weight:600}
+.go:disabled{opacity:.5;cursor:wait}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media (max-width:760px){body{grid-template-columns:1fr;grid-template-rows:auto 1fr}aside{border-right:0;border-bottom:1px solid var(--line);max-height:42vh}main{height:auto;min-height:58vh}}
+</style>
+</head>
+<body>
+<aside>
+  <h1>Document Q&amp;A</h1>
+  <div id="drop" tabindex="0" role="button">Drop PDF, DOCX, TXT or MD files here, or click to choose</div>
+  <input id="file" type="file" multiple accept=".pdf,.docx,.txt,.md" hidden>
+  <h2>Uploaded documents</h2>
+  <ul id="docs"></ul>
+  <div id="status" aria-live="polite" style="color:var(--muted);font-size:13px"></div>
+</aside>
+<main>
+  <div id="bar"><label for="scope">Search in</label><select id="scope"><option value="">All documents</option></select></div>
+  <div id="log"><div class="empty" id="hint">Upload a document, then ask a question about what is in it.</div></div>
+  <form id="form">
+    <textarea id="q" placeholder="Ask a question about your documents" required></textarea>
+    <button class="go" id="send">Ask</button>
+  </form>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const log = $("log"), docsEl = $("docs"), scope = $("scope"), statusEl = $("status");
+
+async function api(url, opts) {
+  const r = await fetch(url, opts);
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.detail || "Request failed (" + r.status + ")");
+  return j;
+}
+
+async function refresh() {
+  const docs = await api("/api/documents");
+  docsEl.innerHTML = "";
+  const keep = scope.value;
+  scope.innerHTML = '<option value="">All documents</option>';
+  docs.forEach(d => {
+    const li = document.createElement("li");
+    li.innerHTML = '<span class="n"></span><small></small><button class="x" aria-label="Remove">×</button>';
+    li.querySelector(".n").textContent = d.name;
+    li.querySelector("small").textContent = d.chunks + " chunks";
+    li.querySelector(".x").onclick = async () => {
+      await api("/api/documents/" + encodeURIComponent(d.name), { method: "DELETE" });
+      refresh();
+    };
+    docsEl.appendChild(li);
+    scope.add(new Option(d.name, d.name));
+  });
+  scope.value = [...scope.options].some(o => o.value === keep) ? keep : "";
+}
+
+async function upload(files) {
+  if (!files.length) return;
+  const fd = new FormData();
+  [...files].forEach(f => fd.append("files", f));
+  statusEl.textContent = "Reading and indexing " + files.length + " file(s)…";
+  try {
+    const r = await api("/api/upload", { method: "POST", body: fd });
+    const skipped = r.uploaded.reduce((n, u) => n + u.skipped, 0);
+    statusEl.textContent = "Indexed: " + r.uploaded.map(u => u.name).join(", ") +
+      (skipped ? ". Skipped " + skipped + " chunk(s) that looked like instructions to the AI." : "");
+    refresh();
+  } catch (e) { statusEl.textContent = e.message; statusEl.style.color = "var(--err)"; return; }
+  statusEl.style.color = "var(--muted)";
+}
+
+const drop = $("drop");
+drop.onclick = () => $("file").click();
+drop.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("file").click(); } };
+$("file").onchange = e => { upload(e.target.files); e.target.value = ""; };
+["dragover", "dragenter"].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.add("over"); }));
+["dragleave", "drop"].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.remove("over"); }));
+drop.addEventListener("drop", e => upload(e.dataTransfer.files));
+
+function add(cls, text) {
+  $("hint")?.remove();
+  const d = document.createElement("div");
+  d.className = "msg " + cls;
+  d.textContent = text;
+  log.appendChild(d);
+  log.scrollTop = log.scrollHeight;
+  return d;
+}
+
+$("form").onsubmit = async e => {
+  e.preventDefault();
+  const question = $("q").value.trim();
+  if (!question) return;
+  $("q").value = "";
+  $("send").disabled = true;
+  add("q", question);
+  const out = add("a", "Searching your documents…");
+  try {
+    const r = await api("/api/ask", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question, source: scope.value || null })
+    });
+    out.textContent = r.answer;
+    const det = document.createElement("details");
+    det.innerHTML = "<summary>Sources</summary>";
+    r.sources.forEach(s => {
+      const p = document.createElement("p");
+      p.textContent = "[" + s.n + "] " + s.label + ": " + s.text.slice(0, 280) + (s.text.length > 280 ? "…" : "");
+      det.appendChild(p);
+    });
+    out.appendChild(det);
+  } catch (err) { out.textContent = err.message; out.classList.add("err"); }
+  $("send").disabled = false;
+  log.scrollTop = log.scrollHeight;
+};
+$("q").onkeydown = e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("form").requestSubmit(); } };
+refresh().catch(() => {});
+</script>
+</body>
+</html>
